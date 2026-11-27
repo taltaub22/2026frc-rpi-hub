@@ -9,6 +9,8 @@ ExecStart=/usr/bin/python3 /opt/fuelhub/current/fuelhub.py @SERVE_FLAG@--allianc
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=always
 RuntimeDirectory=fuelhub
+# lgpio (gpiozero on Pi 5) writes .lgd-nfy* pipes into the cwd; / is not writable by fuelhub
+WorkingDirectory=/run/fuelhub
 RestartSec=1
 User=fuelhub
 Group=fuelhub

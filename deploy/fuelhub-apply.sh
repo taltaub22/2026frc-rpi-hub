@@ -59,7 +59,7 @@ if [[ "$FORCE" == 0 && -f "$STATUS" ]]; then
 fi
 
 # 4. install and switch atomically
-rm -rf "$ROOT/releases/$ver"; mv "$stage" "$ROOT/releases/$ver"; chmod -R go-w "$ROOT/releases/$ver"; trap - EXIT
+rm -rf "$ROOT/releases/$ver"; mv "$stage" "$ROOT/releases/$ver"; chmod -R u=rwX,go=rX "$ROOT/releases/$ver"; trap - EXIT
 ln -sfn "releases/$ver" "$ROOT/current.new" && mv -T "$ROOT/current.new" "$ROOT/current"
 log "switched $prev -> $ver"
 svc restart fuelhub

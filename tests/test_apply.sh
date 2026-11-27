@@ -12,6 +12,8 @@ mkpkg() { # mkpkg <version> [source]
 cur() { basename "$(readlink "$FUELHUB_ROOT/current")"; }
 
 mkpkg v1; "$apply" "$T/v1.tar.gz" >/dev/null; check "first install" "$(cur)" v1
+check "release readable by service user (dir)" "$(ls -ld "$FUELHUB_ROOT/releases/v1" | cut -c8-10)" r-x
+check "release readable by service user (file)" "$(ls -l "$FUELHUB_ROOT/releases/v1/fuelhub.py" | cut -c8-9)" r-
 "$apply" "$T/v1.tar.gz" >/dev/null; check "same version is a no-op" "$?" 0
 mkpkg v2; "$apply" "$T/v2.tar.gz" >/dev/null; check "upgrade" "$(cur)" v2
 mkpkg v3 "def broken(:"; "$apply" "$T/v3.tar.gz" >/dev/null 2>&1; check "syntax error rejected (rc)" "$?" 2; check "still v2" "$(cur)" v2
