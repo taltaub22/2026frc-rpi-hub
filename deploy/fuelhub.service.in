@@ -9,6 +9,9 @@ ExecStart=/usr/bin/python3 /opt/fuelhub/current/fuelhub.py @SERVE_FLAG@--allianc
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=always
 RuntimeDirectory=fuelhub
+# lgpio creates its notify pipes in the working dir (or $LG_WD); / is not writable for fuelhub
+WorkingDirectory=/run/fuelhub
+Environment=LG_WD=/run/fuelhub
 RestartSec=1
 User=fuelhub
 Group=fuelhub

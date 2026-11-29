@@ -11,12 +11,13 @@ while [[ $# -gt 0 ]]; do case "$1" in
   --image) image="$2"; shift;; --ssh-key-file) keyargs+=(--ssh-key-file "$2"); shift;; *) echo "unknown option $1"; exit 1;; esac; shift; done
 root="$(cd "$(dirname "$0")/.." && pwd)"; out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT
 command -v rpi-imager >/dev/null || { echo "rpi-imager not found. Install Raspberry Pi Imager 2.0+ (CLI), or use the manual path in docs/flashing.md"; exit 1; }
-if ! rpi-imager --help 2>&1 | grep -q -- --cloudinit-userdata; then
+imager_help="$(rpi-imager --cli --help 2>&1 || true)"   # help is only printed in CLI mode
+if ! grep -q -- --cloudinit-userdata <<<"$imager_help"; then
   echo "This rpi-imager has no --cloudinit-userdata option. Use the manual path in docs/flashing.md:"
   echo "  flash with the Imager GUI (no customisation), then: ./provision/make_sd_config.py $role --boot <bootfs mount>"
   exit 1
 fi
-python3 "$root/provision/make_sd_config.py" "$role" --out "$out" "${keyargs[@]}"
+python3 "$root/provision/make_sd_config.py" "$role" --out "$out" ${keyargs[@]+"${keyargs[@]}"}
 read -r -p "Erase $dev and write the $role image? [type yes] " ok; [[ "$ok" == yes ]] || exit 1
 rpi-imager --cli --cloudinit-userdata "$out/user-data" --cloudinit-networkconfig "$out/network-config" "$image" "$dev"
 echo "Done. Put the card in the $role Pi, connect Ethernet (PoE or power). It configures itself on first boot (about 2 minutes)."

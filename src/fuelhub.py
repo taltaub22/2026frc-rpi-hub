@@ -55,6 +55,8 @@ COIL_HUB_MOTOR = {"red": 9, "blue": 10}
 CFG = {
     "pins_bcm": [5, 6, 13, 19],  # physical pins 29, 31, 33, 35
     "active_high": False,  # module OUT idles high, pulls low on detection (VERIFY on bench)
+    "pull_up": True,  # opto OUT is open-collector with no pull-up of its own: without this the pins
+                      # sit low and never count (bench-measured on the red hub, 2026-11-29)
     "debounce_s": 0.002,
     "refractory_s": 0.030,
     "motor_pin_bcm": 23,  # physical pin 16 -> motor relay/driver input
@@ -357,9 +359,15 @@ def selfcheck(path, serve, port):
 def start_gpio(store, cfg):
     from gpiozero import DigitalInputDevice  # lazy: --simulate runs anywhere
     devs = []
+    if cfg.get("pull_up") is not None:
+        # gpiozero ties polarity to the pull: pull-up => active low, pull-down => active high
+        if cfg["pull_up"] == cfg["active_high"]:
+            raise ValueError("pull_up=%s needs active_high=%s" % (cfg["pull_up"], not cfg["pull_up"]))
+        kw = {"pull_up": cfg["pull_up"]}
+    else:
+        kw = {"pull_up": None, "active_state": cfg["active_high"]}
     for ch, pin in enumerate(cfg["pins_bcm"]):
-        d = DigitalInputDevice(pin, pull_up=None, active_state=cfg["active_high"],
-                               bounce_time=cfg["debounce_s"])
+        d = DigitalInputDevice(pin, bounce_time=cfg["debounce_s"], **kw)
         d.when_activated = lambda ch=ch: (store.set_sensor(ch, 1), store.pulse(ch))
         d.when_deactivated = lambda ch=ch: store.set_sensor(ch, 0)
         devs.append(d)

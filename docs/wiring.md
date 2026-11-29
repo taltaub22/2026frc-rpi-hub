@@ -13,6 +13,10 @@ WAGO 221 (+12 V), Phoenix PTFIX 12x2.5 (GND), enclosure, Raspberry Pi + PoE HAT.
 
 `CFG["pins_bcm"]` in `src/fuelhub.py` must match this table.
 
+The module's OUT pins are open-collector with no pull-up on the Pi side, so the Pi's internal pull-ups
+are on (`CFG["pull_up"] = True`). Without them the pins sit low and never count. Bench-verified on the red
+hub: idle high, about 0.1 s low per hand pass, on all four channels.
+
 ## +12 V block (WAGO 221, 5 contacts)
 1 = adapter +12 V (direct, no fuse); 2-5 = brown wires of S1-S4.
 
