@@ -54,6 +54,21 @@ class StoreTests(unittest.TestCase):
         edges = [s.write_coil(fh.COIL_MATCH_RESET, 1) for _ in range(6)]
         self.assertEqual(edges, [True] + [False] * 5)
 
+    def test_motor_follows_coil_with_failsafe(self):
+        s = make("red")
+        self.assertEqual(s.coil_motor("red", now=1.0), 0)  # never written -> off
+        s.coils[fh.COIL_HUB_MOTOR["red"]] = 1
+        s.coil_ts = 1.0
+        self.assertEqual(s.coil_motor("red", now=1.5), 1)
+        self.assertEqual(s.coil_motor("blue", now=1.5), 0)
+        self.assertEqual(s.coil_motor("red", now=2.5), 0)  # Cheesy Arena went quiet -> off
+
+    def test_peer_motor_failsafe(self):
+        s = make("blue")
+        s.set_motor_cmd(True, now=1.0)
+        self.assertEqual(s.peer_motor(now=1.5), 1)
+        self.assertEqual(s.peer_motor(now=2.5), 0)  # server relay stopped -> off
+
 
 class ModbusTests(unittest.TestCase):
     def setUp(self):
@@ -88,6 +103,13 @@ class ModbusTests(unittest.TestCase):
             self.txn(struct.pack(">BHHB", 15, 0, 13, 2) + bytes([0b10, 0]))
         self.assertEqual(self.store.epoch, 1)
         self.assertEqual(sum(self.store.counts["red"]), 0)
+
+    def test_motor_coils(self):
+        self.txn(struct.pack(">BHHB", 15, 0, 13, 2) + bytes([0, 0b110]))  # coils 9 (red) and 10 (blue)
+        self.assertEqual(self.store.coil_motor("red"), 1)
+        self.assertEqual(self.store.coil_motor("blue"), 1)
+        self.txn(struct.pack(">BHHB", 15, 0, 13, 2) + bytes([0, 0b100]))  # blue only
+        self.assertEqual(self.store.coil_motor("red"), 0)
 
     def test_out_of_range(self):
         r = self.txn(struct.pack(">BHH", 3, 0, 12))

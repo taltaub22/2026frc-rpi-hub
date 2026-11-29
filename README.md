@@ -43,7 +43,8 @@ python3 tools/modbus_probe.py 127.0.0.1 --port 5020
 ## To do
 - Bench-measure PC817 module polarity (`active_high`) and tune `refractory_s` (start 30 ms)
 - Per-pulse CSV logging for audits
-- "Peer last seen" warning; hub-motor relay from coils 9/10
+- "Peer last seen" warning
+- Bench-verify hub-motor relay polarity on BCM 23 (`motor_active_high`)
 - Optional real field E-stop and FTA-ready buttons on spare GPIOs (DI 0 and 19)
 - Accuracy target: <= ~0.074% double counts (FIRST Week 0 measurement)
 

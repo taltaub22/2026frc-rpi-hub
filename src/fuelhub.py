@@ -49,13 +49,17 @@ DI_HUB_SENSOR = {"red": 20, "blue": 24}  # redHubSensor1..4 = 20..23, blueHubSen
 HR_FIELD_IO = 0
 HR_TOTAL = {"red": 1, "blue": 2}
 HR_COUNT = {"red": 3, "blue": 7}  # 4 per-sensor counts each
-COIL_HEARTBEAT, COIL_MATCH_RESET = 0, 1  # coils 9/10 = hub motors, 11/12 = hub lights (ignored)
+COIL_HEARTBEAT, COIL_MATCH_RESET = 0, 1  # coils 11/12 = hub lights (ignored)
+COIL_HUB_MOTOR = {"red": 9, "blue": 10}
 
 CFG = {
-    "pins_bcm": [17, 27, 22, 23],  # physical pins 11, 13, 15, 16
+    "pins_bcm": [5, 6, 13, 19],  # physical pins 29, 31, 33, 35
     "active_high": False,  # module OUT idles high, pulls low on detection (VERIFY on bench)
     "debounce_s": 0.002,
     "refractory_s": 0.030,
+    "motor_pin_bcm": 23,  # physical pin 16 -> motor relay/driver input
+    "motor_active_high": True,  # True = pin goes HIGH to run the motor (VERIFY with the relay module)
+    "motor_timeout_s": 1.0,  # fail-safe: motor off if no fresh command (Cheesy Arena / server) for this long
     "modbus_port": 502,  # 502 needs root or CAP_NET_BIND_SERVICE
     "udp_port": 5021,
     "estops_ok": 1,  # 1 = not pressed (inverted inputs). If 0, Cheesy Arena sees E-STOP ACTIVE
@@ -80,6 +84,8 @@ class Store:
         self.epoch = 0
         self.on_reset = None  # callback(epoch) so the server can tell the peer
         self.last_activity = None  # monotonic time of the last counted pulse (either hub)
+        self.coil_ts = None  # monotonic time of the last Modbus coil write (server)
+        self.motor_cmd, self.motor_cmd_ts = 0, None  # last motor command from the server (peer)
         self._warned_proto = False
 
     # -- local sensor events --
@@ -113,6 +119,27 @@ class Store:
             self.counts[self.remote] = new
             self.sensors[self.remote] = [1 if s else 0 for s in msg["sensors"]][:4]
             return True
+
+    # -- hub motor --
+    def _fresh(self, ts, now):
+        return ts is not None and now - ts < self.cfg["motor_timeout_s"]
+
+    def coil_motor(self, alliance, now=None):
+        """Server: motor state Cheesy Arena wants for a hub; off if it stopped writing coils."""
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            return 1 if self._fresh(self.coil_ts, now) and self.coils[COIL_HUB_MOTOR[alliance]] else 0
+
+    def set_motor_cmd(self, on, now=None):
+        """Peer: motor command relayed by the server."""
+        with self.lock:
+            self.motor_cmd = 1 if on else 0
+            self.motor_cmd_ts = time.monotonic() if now is None else now
+
+    def peer_motor(self, now=None):
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            return self.motor_cmd if self._fresh(self.motor_cmd_ts, now) else 0
 
     def status(self, role):
         with self.lock:
@@ -218,6 +245,7 @@ class Handler(socketserver.BaseRequestHandler):
                         return self._exc(fc, 2)
                     for i, v in enumerate(vals):
                         reset_requested |= store.write_coil(addr + i, v)
+                    store.coil_ts = time.monotonic()
                     resp = pdu[:5]
                 elif fc in (6, 16):
                     resp = pdu[:5]  # holding registers are read-only here; accept and ignore
@@ -250,6 +278,8 @@ def udp_listener(store, port, stop):
             continue
         if msg.get("type") == "state":
             store.apply_remote(msg)
+        elif msg.get("type") == "motor":  # peer side: server relays Cheesy Arena's motor coil
+            store.set_motor_cmd(msg.get("on"))
         elif msg.get("type") == "reset":  # peer side: server asks us to zero our counters
             if msg["epoch"] != store.epoch:  # send_reset repeats 3x; reset once per epoch
                 store.reset(epoch=msg["epoch"])
@@ -262,7 +292,9 @@ def udp_sender(store, peer, port, stop, serving):
             with store.lock:
                 msg = {"type": "state", "proto": PROTO, "epoch": store.epoch, "counts": store.counts[store.local],
                        "sensors": store.sensors[store.local]}
-            s.sendto(json.dumps(msg).encode(), (peer, port))
+        else:  # server relays the peer hub's motor coil ~10x/s (peer fails safe if these stop)
+            msg = {"type": "motor", "proto": PROTO, "on": store.coil_motor(store.remote)}
+        s.sendto(json.dumps(msg).encode(), (peer, port))
         time.sleep(0.1)
 
 
@@ -334,6 +366,27 @@ def start_gpio(store, cfg):
     return devs
 
 
+def motor_loop(store, cfg, serving, simulate_only, stop):
+    """Drive the local hub motor from Cheesy Arena coils (server) or the server's relay (peer)."""
+    dev = None
+    if not simulate_only:
+        from gpiozero import DigitalOutputDevice
+        dev = DigitalOutputDevice(cfg["motor_pin_bcm"], active_high=cfg["motor_active_high"], initial_value=False)
+    on = 0
+    try:
+        while not stop.is_set():
+            want = store.coil_motor(store.local) if serving else store.peer_motor()
+            if want != on:
+                on = want
+                log.info("hub motor %s", "ON" if on else "OFF")
+                if dev:
+                    dev.value = on
+            time.sleep(0.05)
+    finally:
+        if dev:
+            dev.off()
+
+
 def simulate(store, stop):
     while not stop.is_set():
         store.pulse(random.randrange(4))
@@ -365,6 +418,7 @@ def main():
     threading.Thread(target=status_writer, args=(store, args.status_file, "server" if args.serve else "peer", stop),
                      daemon=True).start()
     keep = start_gpio(store, CFG) if not args.simulate else None  # noqa: F841
+    threading.Thread(target=motor_loop, args=(store, CFG, args.serve, args.simulate, stop), daemon=True).start()
     if args.simulate:
         threading.Thread(target=simulate, args=(store, stop), daemon=True).start()
     threading.Thread(target=udp_listener, args=(store, CFG["udp_port"], stop), daemon=True).start()
